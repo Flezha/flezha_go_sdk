@@ -59,8 +59,8 @@ type coreBridge interface {
 	SpawnResult(handle, timeoutMs uint64) ([]byte, error)
 	Part(token uint64, item uint32, payload []byte) error
 	EffectBegin(token uint64, item uint32, name string) (int, []byte, error)
-	EffectEnd(token uint64, item uint32, payload []byte) ([]byte, error)
-	EffectRelease(token uint64, item uint32) error
+	EffectEnd(token uint64, item uint32, name string, payload []byte) ([]byte, error)
+	EffectRelease(token uint64, item uint32, name string) error
 }
 
 // fail keeps the first failure of a call that cannot return one.
@@ -262,7 +262,10 @@ func (c *Ctx[S, O]) SpawnSteps(factoryID string, payload any, opts ...SpawnOptio
 // Effect runs fn, a call to anything outside the instance, and keeps its
 // result: when this invocation runs again (a crash re-run, a replay, a move)
 // the call returns the kept result and fn does not run. name names the call,
-// counted per invocation. A string or []byte result is kept as it stands and
+// counted per invocation. Calls may run side by side from goroutines; a name
+// still running, or one that already ran beside another call, is refused with
+// effect.nested, so name each call that runs beside another once, and wait for
+// every call before returning. A string or []byte result is kept as it stands and
 // anything else as JSON; an invocation with no input-log offset runs fn each
 // time and keeps nothing.
 func Effect[T, S, O any](ctx *Ctx[S, O], name string, fn func() (T, error)) (T, error) {
@@ -279,7 +282,7 @@ func Effect[T, S, O any](ctx *Ctx[S, O], name string, fn func() (T, error)) (T, 
 	if status == native.EffectKept {
 		return decodeEffect[T](kept)
 	}
-	defer func() { _ = inv.bridge.EffectRelease(inv.token, item) }()
+	defer func() { _ = inv.bridge.EffectRelease(inv.token, item, name) }()
 	value, err := fn()
 	if err != nil {
 		return zero, err
@@ -289,7 +292,7 @@ func Effect[T, S, O any](ctx *Ctx[S, O], name string, fn func() (T, error)) (T, 
 		return zero, err
 	}
 	if status == native.EffectRun {
-		first, err := inv.bridge.EffectEnd(inv.token, item, encoded)
+		first, err := inv.bridge.EffectEnd(inv.token, item, name, encoded)
 		if err != nil {
 			return zero, effectRefusal(err)
 		}

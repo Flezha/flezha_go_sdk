@@ -54,8 +54,8 @@ int32_t flz_core_spawn_request(FlzContext *ctx, uint64_t token, const char *fact
 int32_t flz_core_spawn_result(FlzContext *ctx, uint64_t handle, uint64_t timeout_ms, uint8_t **out, size_t *out_len);
 int32_t flz_core_part(FlzContext *ctx, uint64_t token, uint32_t item, const uint8_t *payload, size_t payload_len);
 int32_t flz_core_effect_begin(FlzContext *ctx, uint64_t token, uint32_t item, const char *name, uint8_t **out, size_t *out_len);
-int32_t flz_core_effect_end(FlzContext *ctx, uint64_t token, uint32_t item, const uint8_t *payload, size_t payload_len, uint8_t **out, size_t *out_len);
-int32_t flz_core_effect_release(FlzContext *ctx, uint64_t token, uint32_t item);
+int32_t flz_core_effect_end(FlzContext *ctx, uint64_t token, uint32_t item, const char *name, const uint8_t *payload, size_t payload_len, uint8_t **out, size_t *out_len);
+int32_t flz_core_effect_release(FlzContext *ctx, uint64_t token, uint32_t item, const char *name);
 int32_t flz_core_admin_call(FlzContext *ctx, const char *verb, const char *args, uint8_t **result_out, size_t *result_len_out);
 int32_t flz_core_send_message(FlzContext *ctx, const char *relay_id, const char *channel, const uint8_t *message, size_t len, const char *msg_id, const char *key, int32_t local, uint8_t **result_out, size_t *result_len_out);
 int32_t flz_core_relays(FlzContext *ctx, uint8_t **buf_out, size_t *len_out);
@@ -448,16 +448,22 @@ func (c *Context) EffectBegin(token uint64, item uint32, name string) (int, []by
 }
 
 // EffectEnd keeps a result: nil to return the call's own, else the result kept first.
-func (c *Context) EffectEnd(token uint64, item uint32, payload []byte) ([]byte, error) {
+func (c *Context) EffectEnd(token uint64, item uint32, name string, payload []byte) ([]byte, error) {
+	cName := C.CString(name)
+	defer C.free(unsafe.Pointer(cName))
 	_, first, err := c.callOut(func(out **C.uint8_t, n *C.size_t) C.int32_t {
-		return C.flz_core_effect_end(c.ptr, C.uint64_t(token), C.uint32_t(item), bytesPtr(payload), C.size_t(len(payload)), out, n)
+		return C.flz_core_effect_end(c.ptr, C.uint64_t(token), C.uint32_t(item), cName, bytesPtr(payload), C.size_t(len(payload)), out, n)
 	})
 	return first, err
 }
 
 // EffectRelease ends a begun effect without keeping anything.
-func (c *Context) EffectRelease(token uint64, item uint32) error {
-	_, err := c.call(func() C.int32_t { return C.flz_core_effect_release(c.ptr, C.uint64_t(token), C.uint32_t(item)) })
+func (c *Context) EffectRelease(token uint64, item uint32, name string) error {
+	cName := C.CString(name)
+	defer C.free(unsafe.Pointer(cName))
+	_, err := c.call(func() C.int32_t {
+		return C.flz_core_effect_release(c.ptr, C.uint64_t(token), C.uint32_t(item), cName)
+	})
 	return err
 }
 

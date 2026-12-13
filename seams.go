@@ -3,6 +3,7 @@ package flezha
 import (
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/flezha/flezha_go_sdk/internal/check"
 	"github.com/flezha/flezha_go_sdk/internal/codec"
@@ -143,10 +144,11 @@ type fakeCore struct {
 	effects   map[string][][]byte
 	replaying bool
 	ordinals  map[string]int
-	running   *struct {
-		name    string
-		ordinal int
-	}
+	// The effects running and the names that ran beside another, guarded by
+	// mu: calls come from several goroutines.
+	mu      sync.Mutex
+	running map[string]bool
+	beside  map[string]bool
 }
 
 // beginInput starts an input: a live one keeps its effect results, a replay
@@ -162,7 +164,8 @@ func (f *fakeCore) beginInput(replay bool) {
 		f.effects = map[string][][]byte{}
 		f.kept = append(f.kept, f.effects)
 	}
-	f.replaying, f.ordinals, f.running = replay, map[string]int{}, nil
+	f.replaying, f.ordinals = replay, map[string]int{}
+	f.running, f.beside = map[string]bool{}, map[string]bool{}
 }
 
 // endInput requires a replayed input to have asked for every result its live
@@ -223,8 +226,13 @@ func (f *fakeCore) EffectBegin(_ uint64, _ uint32, name string) (int, []byte, er
 		quoted, _ := encodeJSON(name)
 		return 0, nil, refusal("effect.bad_name", map[string]any{"name": string(quoted)})
 	}
-	if f.running != nil {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.running[name] || f.beside[name] {
 		return 0, nil, refusal("effect.nested", map[string]any{"name": name})
+	}
+	for running := range f.running {
+		f.beside[running], f.beside[name] = true, true
 	}
 	ordinal := f.ordinals[name]
 	f.ordinals[name] = ordinal + 1
@@ -234,24 +242,25 @@ func (f *fakeCore) EffectBegin(_ uint64, _ uint32, name string) (int, []byte, er
 	if f.replaying {
 		return 0, nil, effectReplayMismatch(f.tasklet, name, "ran its function")
 	}
-	f.running = &struct {
-		name    string
-		ordinal int
-	}{name, ordinal}
+	f.running[name] = true
 	return native.EffectRun, nil, nil
 }
 
-func (f *fakeCore) EffectEnd(_ uint64, _ uint32, payload []byte) ([]byte, error) {
-	if f.running == nil {
+func (f *fakeCore) EffectEnd(_ uint64, _ uint32, name string, payload []byte) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.running[name] {
 		return nil, errors.New("flezha: an effect end follows no begin that runs")
 	}
-	f.effects[f.running.name] = append(f.effects[f.running.name], payload)
-	f.running = nil
+	f.effects[name] = append(f.effects[name], payload)
+	delete(f.running, name)
 	return nil, nil
 }
 
-func (f *fakeCore) EffectRelease(uint64, uint32) error {
-	f.running = nil
+func (f *fakeCore) EffectRelease(_ uint64, _ uint32, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.running, name)
 	return nil
 }
 

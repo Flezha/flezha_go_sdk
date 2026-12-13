@@ -223,11 +223,19 @@ type effectBlockSteps struct{}
 func (effectBlockSteps) Spec() flezha.Spec { return flezha.Spec{Name: "effect_block"} }
 
 func (effectBlockSteps) Run(in string, ctx *flezha.Ctx[flezha.NoState, flezha.NoOutput]) error {
-	if _, err := flezha.Effect(ctx, "model", func() (string, error) { return countRunSteps(in) }); err != nil {
-		return err
-	}
-	blockUntilReleasedSteps()
-	return nil
+	// The second call blocks in its function until released, beside the first.
+	var searchErr error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, searchErr = flezha.Effect(ctx, "search", func() (string, error) {
+			blockUntilReleasedSteps()
+			return countRunSteps(in)
+		})
+	}()
+	_, err := flezha.Effect(ctx, "model", func() (string, error) { return countRunSteps(in) })
+	<-done
+	return errors.Join(err, searchErr)
 }
 
 type effectOnceSteps struct{}

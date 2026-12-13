@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	flezha "github.com/flezha/flezha_go_sdk"
@@ -294,5 +296,72 @@ func TestAMethodBearingEffectResultIsRefusedNotConverted(t *testing.T) {
 	}
 	if _, err := h.Feed("bob", 0, false); err == nil || strings.Contains(err.Error(), "panic") {
 		t.Fatalf("expected a decode refusal, got %v", err)
+	}
+}
+
+// beside makes two calls from goroutines that wait for each other, so they
+// run side by side.
+type beside struct{ calls *atomic.Int32 }
+
+func (beside) Spec() flezha.Spec { return flezha.Spec{Name: "beside"} }
+
+func (b beside) Run(in string, ctx *flezha.Ctx[flezha.NoState, string]) error {
+	var started, done sync.WaitGroup
+	started.Add(2)
+	names, answers, errs := []string{"model", "tool"}, make([]string, 2), make([]error, 2)
+	for i, name := range names {
+		done.Go(func() {
+			answers[i], errs[i] = flezha.Effect(ctx, name, func() (string, error) {
+				started.Done()
+				started.Wait()
+				b.calls.Add(1)
+				return name, nil
+			})
+		})
+	}
+	done.Wait()
+	return errors.Join(errors.Join(errs...), ctx.Emit(answers[0]), ctx.Emit(answers[1]))
+}
+
+func TestCallsRunSideBySideAndAReplayIsServedThem(t *testing.T) {
+	var calls atomic.Int32
+	h, err := flezhatest.New[string, flezha.NoState, string](beside{calls: &calls})
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, err := h.Feed("q", 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayed, err := h.Feed("q", 0, true)
+	if err != nil || calls.Load() != 2 || fmt.Sprint(replayed.Outputs) != fmt.Sprint(live.Outputs) {
+		t.Fatalf("replay read %v (%v) after %d calls; live %v", replayed.Outputs, err, calls.Load(), live.Outputs)
+	}
+}
+
+// again calls inner inside outer, so inner ran beside outer, then calls it again.
+type again struct{}
+
+func (again) Spec() flezha.Spec { return flezha.Spec{Name: "again"} }
+
+func (again) Run(in string, ctx *flezha.Ctx[flezha.NoState, string]) error {
+	if _, err := flezha.Effect(ctx, "outer", func() (int, error) {
+		return flezha.Effect(ctx, "inner", func() (int, error) { return 1, nil })
+	}); err != nil {
+		return err
+	}
+	_, err := flezha.Effect(ctx, "inner", func() (int, error) { return 2, nil })
+	return err
+}
+
+func TestANameThatRanBesideAnotherIsRefused(t *testing.T) {
+	h, err := flezhatest.New[string, flezha.NoState, string](again{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.Feed("q", 0, false)
+	var refused *flezha.Error
+	if !errors.As(err, &refused) || refused.Code != "effect.nested" {
+		t.Fatalf("expected effect.nested, got %v", err)
 	}
 }
