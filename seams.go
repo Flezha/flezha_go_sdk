@@ -257,6 +257,8 @@ func (f *fakeCore) EffectEnd(_ uint64, _ uint32, name string, payload []byte) ([
 	return nil, nil
 }
 
+func (f *fakeCore) AdminCall(string, []byte) ([]byte, error) { return []byte("[]"), nil }
+
 func (f *fakeCore) EffectRelease(_ uint64, _ uint32, name string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

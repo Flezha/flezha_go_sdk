@@ -93,20 +93,27 @@ func (c *Control) CellState(relayID, cell string) (any, error) {
 // Call is any published function, by name, with its arguments other than the
 // namespace, which the controller fills from the connection.
 func (c *Control) Call(verb string, args ...any) (any, error) {
+	var out any
+	err := adminCall(c.core, verb, &out, args...)
+	return out, err
+}
+
+// adminCall runs verb with args on core and reads its JSON answer into out.
+func adminCall(core interface {
+	AdminCall(verb string, args []byte) ([]byte, error)
+}, verb string, out any, args ...any) error {
 	if args == nil {
 		args = []any{}
 	}
 	encoded, err := json.Marshal(args)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	answer, err := c.core.AdminCall(verb, encoded)
+	answer, err := core.AdminCall(verb, encoded)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var out any
-	err = json.Unmarshal(answer, &out)
-	return out, err
+	return json.Unmarshal(answer, out)
 }
 
 // given is a call's named parameters without the ones it was not given: a

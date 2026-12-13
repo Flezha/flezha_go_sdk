@@ -61,6 +61,7 @@ type coreBridge interface {
 	EffectBegin(token uint64, item uint32, name string) (int, []byte, error)
 	EffectEnd(token uint64, item uint32, name string, payload []byte) ([]byte, error)
 	EffectRelease(token uint64, item uint32, name string) error
+	AdminCall(verb string, args []byte) ([]byte, error)
 }
 
 // fail keeps the first failure of a call that cannot return one.
@@ -235,6 +236,14 @@ func SpawnID(id string) SpawnOption { return func(o *spawnOptions) { o.id = id }
 // default) feeds it the payload, "error" leaves it alone and the read fails.
 func IfRunning(policy string) SpawnOption { return func(o *spawnOptions) { o.ifRunning = policy } }
 
+// Callable answers the channels this relay's routed call ends may reach, read
+// from the runner's copy, which the controller keeps current, so it never
+// waits; empty for a relay with no routed end.
+func (c *Ctx[S, O]) Callable() ([]Callable, error) {
+	var entries []Callable
+	return entries, adminCall(c.inv.bridge, "Relay.callable", &entries, c.inv.class.spec.relay.FactoryID)
+}
+
 // SpawnSteps asks the controller for a steps instance of factoryID with
 // payload as its first input, and answers the handle at once. A replayed
 // invocation sends nothing and its handle answers skipped_on_replay.
@@ -393,11 +402,20 @@ func (inv *invocation) release(ch *channelSpec, value any, key *string, metadata
 				k := call.keyBy(request)
 				resolved = &k
 			}
+			meta := metadata
+			// A routed request carries its route under the keys the core
+			// stamps a routed end's target from.
+			if call.routed {
+				if routed, ok := request.(RoutedRequest); ok {
+					request, resolved = routed.Value, routed.Key
+					meta = append(append([][2]string{}, metadata...), [2]string{"flz.call", routed.Relay}, [2]string{"flz.call_channel", routed.Channel})
+				}
+			}
 			payload, err := call.encode(request)
 			if err != nil {
 				return err
 			}
-			inv.outputs = append(inv.outputs, codec.Output{Plugin: true, PluginChannel: ch.name, Key: resolved, Metadata: metadata, Payload: payload})
+			inv.outputs = append(inv.outputs, codec.Output{Plugin: true, PluginChannel: ch.name, Key: resolved, Metadata: meta, Payload: payload})
 		}
 	}
 	return nil

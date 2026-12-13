@@ -17,6 +17,9 @@
 //     turn and reading the outcome as its next turn.
 //   - call_orders_steps: call_orders as a durable per-input session, so
 //     order_ask's channel ends only in the call.
+//   - call_router: routes each `<relay>:<text>` turn to that relay's `in`,
+//     which only a call_pricing relay may be; each outcome line ends with the
+//     tools ctx.Callable reads.
 //
 // Every outcome is written to an output as one line,
 // `<request>=ok:<answer>@<target>/<created>` or
@@ -102,8 +105,46 @@ type callPricingCall struct{}
 func (callPricingCall) Spec() flezha.RelaySpec { return flezha.RelaySpec{FactoryID: "call_pricing"} }
 
 func (callPricingCall) Channels(c *flezha.ChannelBuilder) {
-	in := flezha.Input[string](c, "in", flezha.InputOptions{Codec: flezha.Text})
+	in := flezha.Input[string](c, "in", flezha.InputOptions{Codec: flezha.Text, Description: "Prices a request"})
 	flezha.Into(in, pricingQuoteCall{}).Output("quotes")
+}
+
+// -- call_router -------------------------------------------------------------
+
+type routerAskCall struct{}
+
+func (routerAskCall) Spec() flezha.Spec { return flezha.Spec{Name: "router_ask"} }
+func (routerAskCall) Run(in string, ctx *flezha.Ctx[flezha.NoState, flezha.RoutedRequest]) error {
+	return ctx.Emit(flezha.RoutedRequest{Relay: sessionCall(in), Channel: "in", Value: in})
+}
+
+type routerAnswerCall struct{}
+
+func (routerAnswerCall) Spec() flezha.Spec { return flezha.Spec{Name: "router_answer"} }
+func (routerAnswerCall) Run(in flezha.Response[flezha.RoutedRequest, string], ctx *flezha.Ctx[flezha.NoState, string]) error {
+	callable, err := ctx.Callable()
+	if err != nil {
+		return err
+	}
+	tools := make([]string, 0, len(callable))
+	for _, entry := range callable {
+		tools = append(tools, entry.Name)
+	}
+	request, _ := in.Request.Value.(string)
+	line := responseCall{Request: request, Value: in.Value, Err: in.Err, Target: in.Target, Created: in.Created}
+	return ctx.Emit(renderCall(line) + " tools=" + strings.Join(tools, ","))
+}
+
+type callRouterCall struct{}
+
+func (callRouterCall) Spec() flezha.RelaySpec { return flezha.RelaySpec{FactoryID: "call_router"} }
+func (callRouterCall) Channels(c *flezha.ChannelBuilder) {
+	in := flezha.Input[string](c, "in", flezha.InputOptions{Codec: flezha.Text})
+	route := flezha.Into(in, routerAskCall{}).Named("route")
+	routed := flezha.Call[flezha.RoutedRequest, string](route, flezha.CallSpec{
+		Only: []string{"call_pricing"}, DeadlineMs: callDeadlineMs, Codec: flezha.Text,
+	})
+	flezha.Into(routed, routerAnswerCall{}).Output("routed")
 }
 
 // -- call_orders -------------------------------------------------------------
@@ -320,7 +361,7 @@ func (ordersCall) Channels(c *flezha.ChannelBuilder) {
 
 func callFixtures() []flezha.Relay {
 	return []flezha.Relay{
-		callPricingCall{}, callOrdersCall{}, callAgentCall{},
+		callPricingCall{}, callOrdersCall{}, callRouterCall{}, callAgentCall{},
 		callGatewayCall{}, callToolSessionCall{}, callOrdersStepsCall{},
 	}
 }

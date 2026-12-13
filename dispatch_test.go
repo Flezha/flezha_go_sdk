@@ -376,3 +376,26 @@ func TestAShortFormWithoutAnOutputSendsNothingAndCompletes(t *testing.T) {
 		t.Fatalf("the function ran %d times; an input it completes runs once", calls)
 	}
 }
+
+func TestARoutedRequestFromAToolCallSplitsAsTheMCPEndpointDoes(t *testing.T) {
+	text := "text"
+	callable := []Callable{
+		{Name: "pricing_quote", Factory: "pricing", Channel: "quote"},
+		{Name: "pricing_note", Factory: "pricing", Channel: "note", Argument: &text},
+	}
+	quote, err := RoutedRequestFromTool(callable, "pricing_quote", map[string]any{"relay": "pricing-eu", "key": "eu", "pair": "EURUSD"})
+	if err != nil || quote.Relay != "pricing-eu" || quote.Channel != "quote" || *quote.Key != "eu" ||
+		!reflect.DeepEqual(quote.Value, map[string]any{"pair": "EURUSD"}) {
+		t.Fatalf("quote = %+v, %v", quote, err)
+	}
+	note, err := RoutedRequestFromTool(callable, "pricing_note", map[string]any{"relay": "pricing-us", "text": "hi"})
+	if err != nil || note.Relay != "pricing-us" || note.Key != nil || note.Value != "hi" {
+		t.Fatalf("note = %+v, %v", note, err)
+	}
+	_, err = RoutedRequestFromTool(callable, "orders_take", map[string]any{})
+	var refused *native.Error
+	if !errors.As(err, &refused) || refused.Code != "relay.not_allowed" ||
+		!reflect.DeepEqual(refused.Details, map[string]any{"target": "orders_take", "only": "pricing"}) {
+		t.Fatalf("refused = %v", err)
+	}
+}

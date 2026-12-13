@@ -84,6 +84,7 @@ type callEnd struct {
 	transforms []func(any) []any
 	keyBy      func(any) string
 	encode     func(any) ([]byte, error)
+	routed     bool
 }
 
 // Overflow is what a channel does when its consumer's mailbox is full.

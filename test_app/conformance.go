@@ -253,6 +253,8 @@ func (d *declareConf) call(edge flezha.Stream[string], verb, arg, role string) f
 		spec.Factory, spec.NoCreate = arg, true
 	case "call_deadline":
 		spec.Target, spec.DeadlineMs = "pricing", int64(atoiConf(arg))
+	case "call_routed":
+		spec.Only = append([]string{}, strings.FieldsFunc(arg, func(r rune) bool { return r == ',' })...)
 	default:
 		panic(fmt.Sprintf("the fixture spells a call this interpreter does not map: %s", verb))
 	}
