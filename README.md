@@ -4,6 +4,9 @@ The Go SDK for [Flezha](https://github.com/flezha/flezha): relays written as Go 
 runner that links `flz_core`, the runner kernel the Rust, Java, Node, Python, Ruby, PHP and Elixir
 SDKs also drive, into one executable.
 
+[Flezha](https://github.com/flezha/flezha) runs many lightweight, composable workers, called relays,
+in one distributed, durable runtime.
+
 **Support tier:** [tier 2](https://github.com/flezha/flezha/blob/main/docs/public/publishing/maturity.md#sdk-go):
 it passes the full conformance run exactly as tier 1 does, with every capability present, and is
 permanently supported; it is not yet run by the maintainer in a live deployment.
